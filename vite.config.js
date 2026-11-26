@@ -16,6 +16,9 @@ const PUBLIC_SHELL_FILES = [
   "/icons/maskable-512.png",
   "/icons/apple-touch-icon.png",
   "/icons/icon.svg",
+  "/fonts/JUZ40-Regular.woff2",
+  "/fonts/JUZ40-Medium.woff2",
+  "/fonts/JUZ40-Bold.woff2",
 ];
 
 /**

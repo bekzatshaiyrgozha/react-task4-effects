@@ -3,22 +3,25 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#2f6f62" />
+    <meta name="theme-color" content="#276e5a" />
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <title>You are offline · Mini Library</title>
     <!-- Everything is inline: this page must work with no network at all. -->
     <style>
+      @font-face { font-family: "JUZ40"; src: url("/fonts/JUZ40-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+      @font-face { font-family: "JUZ40"; src: url("/fonts/JUZ40-Bold.woff2") format("woff2"); font-weight: 600 900; font-display: swap; }
       :root {
-        --bg: #f4f1ea;
+        --bg: hsl(220 20% 97%);
         --card: #ffffff;
-        --text: #2b2a28;
-        --muted: #6f6a61;
-        --border: #e4dfd4;
-        --accent: #2f6f62;
-        --accent-light: #e3f0ec;
-        --danger: #b4443a;
-        --danger-light: #f8e4e1;
+        --text: hsl(220 25% 10%);
+        --muted: hsl(220 10% 46%);
+        --border: hsl(220 16% 90%);
+        --accent: #276e5a;
+        --accent-dark: #053d2d;
+        --accent-light: rgba(39, 110, 90, 0.1);
+        --danger: #dc2626;
+        --danger-light: rgba(239, 68, 68, 0.12);
       }
       * { box-sizing: border-box; }
       html, body { height: 100%; }
@@ -29,7 +32,7 @@
         padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
         background: var(--bg);
         color: var(--text);
-        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        font-family: "JUZ40", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         font-size: 16px;
         line-height: 1.5;
       }
@@ -41,7 +44,8 @@
         border-radius: 18px;
         background: var(--card);
         text-align: center;
-        box-shadow: 0 10px 30px rgba(43, 42, 40, 0.06);
+        border-radius: 22px;
+        box-shadow: 0 18px 46px -30px rgba(20, 26, 40, 0.5);
       }
       .icon {
         width: 88px;
@@ -50,9 +54,11 @@
         display: grid;
         place-items: center;
         border-radius: 24px;
-        background: var(--accent-light);
+        background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+        box-shadow: 0 20px 40px -20px rgba(5, 61, 45, 0.7);
       }
-      h1 { margin: 0 0 8px; font-size: 24px; line-height: 1.25; }
+      .icon svg { stroke: #fff; }
+      h1 { margin: 0 0 8px; font-size: 26px; font-weight: 800; line-height: 1.25; letter-spacing: -0.015em; }
       p { margin: 0 0 12px; color: var(--muted); }
       .status {
         display: inline-flex;
@@ -73,7 +79,7 @@
         border-radius: 50%;
         background: currentColor;
       }
-      .status.online { background: var(--accent-light); color: var(--accent); }
+      .status.online { background: rgba(16, 185, 129, 0.14); color: #047857; }
       .actions { display: flex; flex-direction: column; gap: 10px; }
       button, a.btn {
         min-height: 48px;
@@ -90,7 +96,7 @@
         align-items: center;
         justify-content: center;
       }
-      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+      button.primary { background: var(--accent); border-color: var(--accent); color: #fff; box-shadow: 0 10px 24px -14px rgba(5, 61, 45, 0.85); }
       button:disabled { opacity: 0.6; cursor: progress; }
       button:focus-visible, a.btn:focus-visible { outline: 3px solid #9cc9bd; outline-offset: 2px; }
       .hint { margin-top: 20px; font-size: 14px; text-align: left; }
