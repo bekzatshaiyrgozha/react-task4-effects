@@ -61,15 +61,23 @@ export async function getItemsList(query = "") {
           item.description.toLowerCase().includes(search.toLowerCase()),
       );
     }
-    //add other filter fields here
-    //...
-    //
+    // filter by status: available | borrowed
+    const status = params.get("status");
+    if (status === "available" || status === "borrowed") {
+      items = items.filter((item) => (item.status || "available") === status);
+    }
 
     // SORT by name
     items = [...items].sort((a, b) => {
       switch (sort) {
         case "name-desc":
           return b.name.localeCompare(a.name);
+
+        case "year":
+          return (Number(a.year) || 0) - (Number(b.year) || 0);
+
+        case "year-desc":
+          return (Number(b.year) || 0) - (Number(a.year) || 0);
 
         case "name":
         default:

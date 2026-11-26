@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { getItemsList } from "../api/fakeApi";
+import { useAppSelector } from "../app/hooks";
+import { useAuth } from "../auth/AuthContext";
+import { ALL_BOOKS_PARAMS } from "../features/books/booksSlice";
+import { selectLibraryStats } from "../features/books/booksSelectors";
+import { selectFavoritesCount } from "../features/favorites/favoritesSelectors";
+import { useBooksList } from "../hooks/useBooks";
 import { getServiceWorkerVersion } from "../pwa/pwa";
 
 const CACHE_LABELS = {
@@ -30,34 +35,15 @@ async function readCaches() {
 }
 
 function DashboardPage() {
-  const [status, setStatus] = useState("loading");
-  const [books, setBooks] = useState([]);
-  const [error, setError] = useState("");
-  const [reloadCount, setReloadCount] = useState(0);
+  const { user } = useAuth();
+  const { list, reload } = useBooksList(ALL_BOOKS_PARAMS);
+  const stats = useAppSelector(selectLibraryStats); // memoized
+  const favoritesCount = useAppSelector((state) => selectFavoritesCount(state, user?.username));
+  const status = list.status === "succeeded" || (list.status === "loading" && list.ids.length > 0) ? "success" : list.status === "failed" ? "error" : "loading";
+  const error = list.error;
 
   const [cacheInfo, setCacheInfo] = useState({ caches: [], usage: 0, quota: 0, version: null, loaded: false });
   const [cacheReload, setCacheReload] = useState(0);
-
-  useEffect(() => {
-    let ignore = false;
-    setStatus("loading");
-
-    getItemsList("?page=1&limit=1000&sort=name")
-      .then((result) => {
-        if (ignore) return;
-        setBooks(result.data);
-        setStatus("success");
-      })
-      .catch((err) => {
-        if (ignore) return;
-        setError(err.message);
-        setStatus("error");
-      });
-
-    return () => {
-      ignore = true;
-    };
-  }, [reloadCount]);
 
   useEffect(() => {
     let ignore = false;
@@ -92,28 +78,18 @@ function DashboardPage() {
     setCacheReload((count) => count + 1);
   }
 
-  const total = books.length;
-  const borrowed = books.filter((book) => book.status === "borrowed").length;
-  const available = total - borrowed;
-  const genres = Object.entries(
-    books.reduce((acc, book) => {
-      const genre = book.genre || "No genre";
-      acc[genre] = acc[genre] || { total: 0, borrowed: 0 };
-      acc[genre].total += 1;
-      if (book.status === "borrowed") acc[genre].borrowed += 1;
-      return acc;
-    }, {}),
-  ).sort((a, b) => b[1].total - a[1].total);
-  const borrowedBooks = books.filter((book) => book.status === "borrowed");
+  const { total, borrowed, available, genres, borrowedBooks } = stats;
 
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Dashboard</h1>
-          <p className="subtitle">Library statistics and offline storage.</p>
+          <p className="subtitle">
+            Hi, {user?.displayName}! You have {favoritesCount} favorite {favoritesCount === 1 ? "book" : "books"}.
+          </p>
         </div>
-        <button className="btn" onClick={() => setReloadCount((count) => count + 1)}>
+        <button className="btn" onClick={reload}>
           ↻ Refresh
         </button>
       </div>
@@ -131,7 +107,7 @@ function DashboardPage() {
         <section className="panel">
           <div className="state state-error">
             <p>Could not load statistics: {error}</p>
-            <button className="btn" onClick={() => setReloadCount((count) => count + 1)}>
+            <button className="btn" onClick={reload}>
               Try again
             </button>
           </div>

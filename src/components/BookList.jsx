@@ -7,10 +7,12 @@ function BookList({
   totalPages,
   search,
   sort,
+  statusFilter,
   selectedId,
   busyIds,
   onSearchChange,
   onSortChange,
+  onStatusFilterChange,
   onPageChange,
   onReload,
   onSelect,
@@ -80,13 +82,21 @@ function BookList({
       <div className="filters">
         <input
           type="search"
+          aria-label="Search books"
           placeholder="Search by title or description..."
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
         />
-        <select value={sort} onChange={(e) => onSortChange(e.target.value)}>
+        <select aria-label="Filter by status" value={statusFilter} onChange={(e) => onStatusFilterChange(e.target.value)}>
+          <option value="all">All books</option>
+          <option value="available">Available</option>
+          <option value="borrowed">Borrowed</option>
+        </select>
+        <select aria-label="Sort" value={sort} onChange={(e) => onSortChange(e.target.value)}>
           <option value="name">A → Z</option>
           <option value="name-desc">Z → A</option>
+          <option value="year">Oldest first</option>
+          <option value="year-desc">Newest first</option>
         </select>
       </div>
 

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { getAuthor, getWork } from "../api/openLibrary";
-import { createBook } from "../api/books";
+import { useAppDispatch } from "../app/hooks";
+import { useAuth } from "../auth/AuthContext";
+import { createBook } from "../features/books/booksSlice";
+import { useWorkDetails } from "../hooks/useDiscover";
+import FavoriteButton from "../components/FavoriteButton";
 import BookCover from "../components/BookCover";
 import CachedNotice from "../components/CachedNotice";
 
@@ -13,79 +16,51 @@ function parseYear(text) {
 function WorkDetailsPage() {
   const { workId } = useParams();
   const navigate = useNavigate();
+  const dispatch = useAppDispatch();
+  const { isAuthenticated } = useAuth();
 
-  const [status, setStatus] = useState("loading"); // loading | success | error
-  const [work, setWork] = useState(null);
-  const [authors, setAuthors] = useState([]);
-  const [fromCache, setFromCache] = useState(false);
-  const [cachedAt, setCachedAt] = useState(null);
-  const [error, setError] = useState(null);
-  const [reloadCount, setReloadCount] = useState(0);
-  const [saveState, setSaveState] = useState("idle"); // idle | saving | saved | error
+  const { work, details, status, retry } = useWorkDetails(workId);
+  const authors = details.authors.length ? details.authors : work?.authors ?? [];
+  const error = details.error;
+  const [saveState, setSaveState] = useState("idle"); // temporary UI state: idle | saving | saved | error
 
   useEffect(() => {
-    let ignore = false;
-
-    setStatus("loading");
-    setError(null);
-    setAuthors([]);
     setSaveState("idle");
+  }, [workId]);
 
-    async function load() {
-      try {
-        const result = await getWork(workId);
-        if (ignore) return;
-
-        setWork(result.data);
-        setFromCache(result.fromCache);
-        setCachedAt(result.cachedAt);
-        setStatus("success");
-
-        // authors are extra info: if they fail, the page still works
-        const authorResults = await Promise.allSettled(result.data.authorKeys.map((key) => getAuthor(key)));
-        if (ignore) return;
-        setAuthors(
-          authorResults.filter((item) => item.status === "fulfilled").map((item) => item.value.data.name),
-        );
-        if (authorResults.some((item) => item.status === "fulfilled" && item.value.fromCache)) {
-          setFromCache(true);
-        }
-      } catch (err) {
-        if (ignore) return;
-
-        // Navigation cannot be completed offline -> show the offline page.
-        if (err.offline) {
-          window.location.replace(`/offline?from=${encodeURIComponent(window.location.pathname)}`);
-          return;
-        }
-        setError(err);
-        setStatus("error");
-      }
+  // Navigation cannot be completed offline -> show the offline page.
+  useEffect(() => {
+    if (status === "failed" && error?.offline) {
+      window.location.replace(`/offline?from=${encodeURIComponent(window.location.pathname)}`);
     }
-
-    load();
-
-    return () => {
-      ignore = true;
-    };
-  }, [workId, reloadCount]);
+  }, [status, error]);
 
   async function handleAddToLibrary() {
+    if (!isAuthenticated) {
+      navigate(`/login?redirect=${encodeURIComponent(window.location.pathname)}`);
+      return;
+    }
     setSaveState("saving");
-    try {
-      const created = await createBook({
-        name: work.title,
-        author: authors.join(", ") || "Unknown author",
-        genre: work.subjects[0] || "",
-        year: parseYear(work.firstPublished) || "",
-        language: "",
-        shelf: "",
-        description: work.description.slice(0, 400) || `Added from Open Library (${work.id}).`,
-        status: "available",
-      });
+    const result = await dispatch(
+      createBook({
+        book: {
+          name: work.title,
+          author: authors.join(", ") || "Unknown author",
+          genre: work.subjects?.[0] || "",
+          year: parseYear(work.firstPublished) || work.year || "",
+          language: "",
+          shelf: "",
+          description: (work.description || "").slice(0, 400) || `Added from Open Library (${work.id}).`,
+          status: "available",
+        },
+        successMessage: `"${work.title}" was added to your library`,
+        errorMessage: "Could not add the book",
+      }),
+    );
+    if (createBook.fulfilled.match(result)) {
       setSaveState("saved");
-      setTimeout(() => navigate(`/?book=${created.id}`), 600);
-    } catch {
+      setTimeout(() => navigate(`/?book=${result.payload.id}`), 600);
+    } else {
       setSaveState("error");
     }
   }
@@ -101,14 +76,16 @@ function WorkDetailsPage() {
     );
   }
 
-  if (status === "error") {
+  if (status === "failed" && error?.offline) return null; // redirecting to /offline
+
+  if (status === "failed" || !work) {
     return (
       <section className="panel">
         <div className="state state-error">
           <p className="state-title">Could not load this book</p>
           <p>{error?.message}</p>
           <div className="actions actions-center">
-            <button className="btn btn-primary" onClick={() => setReloadCount((count) => count + 1)}>
+            <button className="btn btn-primary" onClick={retry}>
               Try again
             </button>
             <Link className="btn" to="/discover">
@@ -126,7 +103,7 @@ function WorkDetailsPage() {
         ← Back
       </button>
 
-      {fromCache && <CachedNotice cachedAt={cachedAt} />}
+      {details.fromCache && <CachedNotice cachedAt={details.cachedAt} />}
 
       <article className="panel work-details">
         <BookCover coverId={work.coverId} title={work.title} size="L" className="work-details-cover" />
@@ -138,7 +115,7 @@ function WorkDetailsPage() {
           <dl className="fields">
             <div>
               <dt>First published</dt>
-              <dd>{work.firstPublished || "—"}</dd>
+              <dd>{work.firstPublished || work.year || "—"}</dd>
             </div>
             <div>
               <dt>Open Library ID</dt>
@@ -146,9 +123,9 @@ function WorkDetailsPage() {
             </div>
           </dl>
 
-          <p className="details-description">{work.description || "No description in Open Library."}</p>
+          <p className="details-description">{status === "loading" ? "Loading description..." : work.description || "No description in Open Library."}</p>
 
-          {work.subjects.length > 0 && (
+          {work.subjects?.length > 0 && (
             <>
               <h2 className="section-title">Subjects</h2>
               <ul className="tags">
@@ -159,7 +136,7 @@ function WorkDetailsPage() {
             </>
           )}
 
-          {work.places.length > 0 && (
+          {work.places?.length > 0 && (
             <>
               <h2 className="section-title">Places</h2>
               <ul className="tags">
@@ -178,6 +155,7 @@ function WorkDetailsPage() {
             >
               {saveState === "saving" ? "Adding..." : saveState === "saved" ? "✓ Added" : "+ Add to my library"}
             </button>
+            {isAuthenticated && <FavoriteButton work={{ ...work, authors }} />}
             <a
               className="btn"
               href={`https://openlibrary.org/works/${work.id}`}

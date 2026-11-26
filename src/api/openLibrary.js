@@ -3,8 +3,6 @@
 // The service worker answers with a saved copy when the network is down
 // and marks it with the "x-sw-cache: hit" header.
 
-import { markOffline } from "../pwa/pwa";
-
 const BASE_URL = "https://openlibrary.org";
 const SEARCH_FIELDS = "key,title,author_name,first_publish_year,cover_i,edition_count,language";
 
@@ -23,13 +21,11 @@ async function request(path) {
   try {
     response = await fetch(BASE_URL + path);
   } catch {
-    markOffline();
     throw new ApiError("No internet connection", { offline: true });
   }
 
   if (!response.ok) {
     const offline = response.headers.get("x-sw-offline") === "1";
-    if (offline) markOffline();
     throw new ApiError(
       offline ? "You are offline and this data was not saved yet" : `Server error (${response.status})`,
       { offline, status: response.status },
@@ -50,13 +46,14 @@ async function request(path) {
 }
 
 // Parameters are always added in the same order -> same URL -> same cache entry.
-export async function searchWorks({ query, page = 1, limit = 12 }) {
+export async function searchWorks({ query, page = 1, limit = 12, sort = "relevance" }) {
   const params = new URLSearchParams({
     q: query,
     page: String(page),
     limit: String(limit),
     fields: SEARCH_FIELDS,
   });
+  if (sort === "new" || sort === "old") params.set("sort", sort);
 
   const result = await request(`/search.json?${params}`);
   const docs = Array.isArray(result.data.docs) ? result.data.docs : [];

@@ -1,31 +1,21 @@
 // Service worker registration, update flow, install prompt and connectivity.
-// React components read this state through the hooks in ./hooks.js.
+// React components read the flags from Redux (features/app/appSlice.js).
 
-let state = {
-  updateReady: false, // a new version is installed and waiting
-  offlineReady: false, // first install finished: the app now works offline
-  installPrompt: null, // the saved beforeinstallprompt event
-  installed: false,
-  online: typeof navigator === "undefined" ? true : navigator.onLine,
-};
+import { store } from "../app/store";
+import {
+  setCanInstall,
+  setInstalled,
+  setOfflineReady,
+  setOnline,
+  setUpdateReady,
+} from "../features/app/appSlice";
 
-const listeners = new Set();
+// Not serializable -> kept here, not in Redux. Redux only stores flags (features/app/appSlice.js).
+let installPromptEvent = null;
 let waitingWorker = null;
 let reloadOnControllerChange = false;
 
-function setState(patch) {
-  state = { ...state, ...patch }; // new object, so useSyncExternalStore sees the change
-  listeners.forEach((listener) => listener());
-}
-
-export function subscribe(listener) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-export function getState() {
-  return state;
-}
+const dispatch = (action) => store.dispatch(action);
 
 /* ---------------- service worker ---------------- */
 
@@ -55,7 +45,7 @@ export function registerServiceWorker() {
           if (navigator.serviceWorker.controller) {
             showUpdate(worker); // an old version controls the page -> ask the user
           } else {
-            setState({ offlineReady: true }); // very first install
+            dispatch(setOfflineReady(true)); // very first install
           }
         });
       });
@@ -82,7 +72,7 @@ export function registerServiceWorker() {
 
 function showUpdate(worker) {
   waitingWorker = worker;
-  setState({ updateReady: true });
+  dispatch(setUpdateReady(true));
 }
 
 // "Update" button: activate the waiting worker, then reload once it takes control.
@@ -96,11 +86,11 @@ export function applyUpdate() {
 }
 
 export function dismissUpdate() {
-  setState({ updateReady: false });
+  dispatch(setUpdateReady(false));
 }
 
 export function dismissOfflineReady() {
-  setState({ offlineReady: false });
+  dispatch(setOfflineReady(false));
 }
 
 // Tell the service worker which SPA route was opened, so it is available offline later.
@@ -128,24 +118,27 @@ export function getServiceWorkerVersion() {
 export function listenForInstallPrompt() {
   const standalone =
     window.matchMedia?.("(display-mode: standalone)").matches || window.navigator.standalone === true;
-  if (standalone) setState({ installed: true });
+  if (standalone) dispatch(setInstalled(true));
 
   window.addEventListener("beforeinstallprompt", (event) => {
     event.preventDefault(); // show our own "Install" button instead of the mini-infobar
-    setState({ installPrompt: event });
+    installPromptEvent = event;
+    dispatch(setCanInstall(true));
   });
 
   window.addEventListener("appinstalled", () => {
-    setState({ installPrompt: null, installed: true });
+    installPromptEvent = null;
+    dispatch(setInstalled(true));
   });
 }
 
 export async function promptInstall() {
-  const prompt = state.installPrompt;
+  const prompt = installPromptEvent;
   if (!prompt) return;
   prompt.prompt();
   await prompt.userChoice.catch(() => null);
-  setState({ installPrompt: null });
+  installPromptEvent = null;
+  dispatch(setCanInstall(false));
 }
 
 /* ---------------- connectivity ---------------- */
@@ -156,22 +149,19 @@ export async function checkConnection() {
     const response = await fetch(`/version.json?connectivity-check=${Date.now()}`, { cache: "no-store" });
     // in dev there is no version.json; any answer from the server means we are online
     const online = response.ok || response.status === 404;
-    setState({ online });
+    dispatch(setOnline(online));
     return online;
   } catch {
-    setState({ online: false });
+    dispatch(setOnline(false));
     return false;
   }
 }
 
 export function listenForConnectivity() {
   window.addEventListener("online", () => {
-    setState({ online: true });
+    dispatch(setOnline(true));
     checkConnection();
   });
-  window.addEventListener("offline", () => setState({ online: false }));
+  window.addEventListener("offline", () => dispatch(setOnline(false)));
 }
 
-export function markOffline() {
-  if (state.online) setState({ online: false });
-}

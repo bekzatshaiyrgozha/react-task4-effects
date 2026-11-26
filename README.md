@@ -1,6 +1,7 @@
-# Mini Library — Task 7: Progressive Web App
+# Mini Library — Task 8: Redux Toolkit (+ Task 7 PWA)
 
-The Task 4 React app (Mini Library), turned into an installable PWA that works offline.
+The Task 4 React app (Mini Library): an installable PWA that works offline (Task 7),
+refactored to **Redux Toolkit** for global state and async operations (Task 8).
 
 **Live demo:** https://react-task4-effects.vercel.app
 
@@ -15,12 +16,79 @@ The Task 4 React app (Mini Library), turned into an installable PWA that works o
 - Fake API (`src/api/fakeApi.js`) with random delays and errors, data in `localStorage`
 
 ### New in Task 7
-- **Routing** (`react-router`): `/` library, `/discover` search, `/discover/:workId` details, `/dashboard`, `/offline`
+- **Routing** (`react-router`): `/` library, `/discover` search, `/discover/:workId` details, `/dashboard`, `/favorites`, `/login`, `/offline`
 - **Discover**: public [Open Library API](https://openlibrary.org/developers/api) list + details, "Add to my library"
 - **Dashboard**: stats cards, books by genre, borrowed-books table, offline storage panel (caches, entries, quota, version)
 - **Responsive navigation** with a hamburger menu on phones
 
-## PWA
+## Redux Toolkit (Task 8)
+
+`src/main.jsx` wraps the app in `<Provider store={store}>` (store: `src/app/store.js`, built with `configureStore`).
+
+### Folder structure
+
+| Layer | Folder |
+|---|---|
+| Redux logic (slices, thunks, selectors) | `src/features/*` |
+| API services (no React, no Redux) | `src/api/books.js` (fake API), `src/api/openLibrary.js` (public API) |
+| Custom hooks (connect UI to Redux) | `src/hooks/` — `useBooksList`, `useBookDetails`, `useWorkSearch`, `useWorkDetails`, `useFavorites`, `useDebouncedValue` |
+| UI | `src/pages/`, `src/components/`, `src/layout/` |
+| Authentication | `src/auth/AuthContext.jsx` (Context, not Redux) + `ProtectedRoute.jsx` |
+
+### Slices
+
+| Slice | State | Why it is global |
+|---|---|---|
+| `books` | normalized books (`createEntityAdapter`), cached lists per query (`lists[key] = { ids, total, status, error, requestId, stale }`), `details`, `busyIds` | used by Library, Dashboard and Discover ("Add to my library") |
+| `discover` | Open Library `works` by id, cached `searches[key]`, `details[id]` (authors, fromCache) | search results and details are reused when you go back — no new request |
+| `favorites` | `byUser[username][workId]` — saved to localStorage | personalized feature, used in Discover, details, Favorites, Dashboard |
+| `app` | `online`, `updateReady`, `offlineReady`, `canInstall`, `installed` | PWA / connectivity flags shown in the header on every page |
+| `notifications` | current toast | toasts after mutations, shown by the layout |
+
+Lists only store **ids**; each book / work exists once (no duplicated state).
+
+### Thunks (`createAsyncThunk`)
+
+| Thunk | Type | Notes |
+|---|---|---|
+| `fetchBooks(params)` | list fetching | search, status filter, sort, pagination; `condition` skips a request when the same list is loading or fresh |
+| `fetchBookById({ id })` | details fetching | `requestId` check ignores old responses when the user switches books quickly |
+| `createBook`, `updateBook` (edit, borrow / return), `deleteBook` | mutations | `busyIds` blocks conflicting actions; on success all lists are marked `stale` → the visible list refetches |
+| `searchWorks({ query, page, sort })` | list fetching (public API) | cached per query for 5 min, `rejectWithValue({ offline })` |
+| `fetchWorkDetails({ id })` | details fetching (public API) | loads the work and its authors |
+
+Every thunk handles `pending` / `fulfilled` / `rejected` in `extraReducers`.
+`notifications` uses `addMatcher` on the mutation thunks to show toasts, and `app` uses
+`isRejectedWithValue` to switch the indicator to "Offline".
+
+Loading, errors (with **Try again** = `force: true`), empty results, retries and stale requests
+(`meta.requestId`) are handled for every list and details view.
+
+### Selectors
+
+| Selector | Memoized | Used for |
+|---|---|---|
+| `selectBooksForList(state, params)` | ✅ `createSelector` | ids of a list → book objects |
+| `selectLibraryStats(state)` | ✅ `createSelector` | dashboard totals, genres, borrowed books |
+| `selectSearchResults(state, params)` | ✅ `createSelector` | Open Library results |
+| `selectFavoritesForUser(state, username)` | ✅ `createSelector` | favorites of the logged-in user, newest first |
+| `selectBooksList`, `selectBookDetailsState`, `selectIsBookBusy`, `selectIsFavorite`, `selectPwa`, `selectToast` | — | simple reusable selectors |
+
+### Local state on purpose
+Form inputs, the open/closed modal, the mobile menu, the search text before debounce, and the
+login form stay in `useState`. Authentication is in `AuthContext`.
+
+### URL, debounce, filters
+Library: `/?q=abai&status=borrowed&sort=year-desc&page=2&book=3` — search is debounced (400 ms),
+filters / sort / page / selected book are in the URL, so reload, back/forward and offline reopen work.
+Discover: `/discover?q=tolkien&sort=new&page=2`, debounced typing (600 ms).
+
+### Authentication (demo)
+`/login` — any username (3+ chars) and password (4+ chars); the session (not the password) is
+stored in localStorage, so it also works offline. `/dashboard` and `/favorites` are protected routes;
+adding, editing, borrowing and deleting books require login.
+
+## PWA (Task 7)
 
 | Requirement | Where |
 |---|---|

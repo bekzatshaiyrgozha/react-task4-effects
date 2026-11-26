@@ -1,4 +1,4 @@
-function BookDetails({ status, book, error, isBusy, onRetry, onToggleStatus, onEdit, onDelete }) {
+function BookDetails({ status, book, error, isBusy, canEdit = true, onRetry, onToggleStatus, onEdit, onDelete }) {
   if (status === "idle") {
     return (
       <section className="panel details" id="book-details">
@@ -85,6 +85,7 @@ function BookDetails({ status, book, error, isBusy, onRetry, onToggleStatus, onE
           🗑 Delete
         </button>
       </div>
+      {!canEdit && <p className="hint-text">🔒 Log in to borrow, edit or delete books.</p>}
     </section>
   );
 }

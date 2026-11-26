@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router";
-import { usePwaState } from "../pwa/hooks";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { useAppDispatch, useAppSelector } from "../app/hooks";
+import { useAuth } from "../auth/AuthContext";
+import { selectPwa } from "../features/app/appSlice";
+import { hideToast, selectToast } from "../features/notifications/notificationsSlice";
 import {
   applyUpdate,
   checkConnection,
@@ -13,12 +16,17 @@ import {
 const LINKS = [
   { to: "/", label: "My library", icon: "📚", end: true },
   { to: "/discover", label: "Discover", icon: "🔎" },
-  { to: "/dashboard", label: "Dashboard", icon: "📊" },
+  { to: "/favorites", label: "Favorites", icon: "⭐", private: true },
+  { to: "/dashboard", label: "Dashboard", icon: "📊", private: true },
 ];
 
 function AppLayout() {
   const location = useLocation();
-  const { online, updateReady, offlineReady, installPrompt, installed } = usePwaState();
+  const navigate = useNavigate();
+  const dispatch = useAppDispatch();
+  const { user, logout } = useAuth();
+  const { online, updateReady, offlineReady, canInstall, installed } = useAppSelector(selectPwa);
+  const toast = useAppSelector(selectToast);
   const [menuOpen, setMenuOpen] = useState(false);
   const [checking, setChecking] = useState(false);
 
@@ -44,6 +52,19 @@ function AppLayout() {
     const timer = setTimeout(dismissOfflineReady, 6000);
     return () => clearTimeout(timer);
   }, [offlineReady]);
+
+  // hide the toast after 3 seconds
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => dispatch(hideToast(toast.id)), 3000);
+    return () => clearTimeout(timer);
+  }, [toast, dispatch]);
+
+  function handleLogout() {
+    logout();
+    setMenuOpen(false);
+    navigate("/");
+  }
 
   async function handleRetry() {
     setChecking(true);
@@ -85,7 +106,7 @@ function AppLayout() {
           </button>
 
           <nav id="main-nav" className={`nav ${menuOpen ? "nav-open" : ""}`} aria-label="Main">
-            {LINKS.map((link) => (
+            {LINKS.filter((link) => !link.private || user).map((link) => (
               <NavLink
                 key={link.to}
                 to={link.to}
@@ -96,7 +117,22 @@ function AppLayout() {
               </NavLink>
             ))}
 
-            {installPrompt && !installed && (
+            {user ? (
+              <span className="nav-user">
+                <span className="nav-username" title={`Logged in as ${user.displayName}`}>
+                  👤 {user.displayName}
+                </span>
+                <button type="button" className="btn btn-small" onClick={handleLogout}>
+                  Log out
+                </button>
+              </span>
+            ) : (
+              <NavLink to="/login" className={({ isActive }) => "nav-link" + (isActive ? " active" : "")}>
+                <span aria-hidden="true">🔑</span> Log in
+              </NavLink>
+            )}
+
+            {canInstall && !installed && (
               <button type="button" className="btn btn-primary nav-install" onClick={promptInstall}>
                 ⬇ Install app
               </button>
@@ -142,6 +178,12 @@ function AppLayout() {
               Later
             </button>
           </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className={`toast toast-${toast.type}`} role="status">
+          {toast.text}
         </div>
       )}
 

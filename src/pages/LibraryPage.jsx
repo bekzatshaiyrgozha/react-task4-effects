@@ -1,138 +1,86 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router";
-import { getItemsList, getItem, updateItem, deleteItem } from "../api/fakeApi";
-import { createBook } from "../api/books";
+import { useNavigate, useSearchParams } from "react-router";
+import { useAppDispatch, useAppSelector } from "../app/hooks";
+import { useAuth } from "../auth/AuthContext";
+import { createBook, deleteBook, updateBook } from "../features/books/booksSlice";
+import { useBookDetails, useBooksList } from "../hooks/useBooks";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { API_CONFIG } from "../api/settings";
 import BookList from "../components/BookList";
 import BookDetails from "../components/BookDetails";
 import BookForm from "../components/BookForm";
 
 const PAGE_SIZE = 5;
+const SORTS = ["name", "name-desc", "year", "year-desc"];
+const STATUSES = ["all", "available", "borrowed"];
 
 function LibraryPage() {
-  // ----- list -----
-  const [books, setBooks] = useState([]);
-  const [listStatus, setListStatus] = useState("loading"); // loading | error | success
-  const [listError, setListError] = useState("");
-  const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [search, setSearch] = useState("");
-  const [sort, setSort] = useState("name");
-  const [reloadCount, setReloadCount] = useState(0);
+  const dispatch = useAppDispatch();
+  const navigate = useNavigate();
+  const { isAuthenticated } = useAuth();
 
-  // ----- details -----
-  // the selected book is kept in the URL (?book=3): links can be shared and reopened offline
+  // ----- everything that defines the list lives in the URL -----
   const [searchParams, setSearchParams] = useSearchParams();
+  const search = searchParams.get("q") ?? "";
+  const sort = SORTS.includes(searchParams.get("sort")) ? searchParams.get("sort") : "name";
+  const status = STATUSES.includes(searchParams.get("status")) ? searchParams.get("status") : "all";
+  const page = Math.max(1, Number(searchParams.get("page")) || 1);
   const bookParam = Number(searchParams.get("book"));
   const selectedId = Number.isInteger(bookParam) && bookParam > 0 ? bookParam : null;
-  const [details, setDetails] = useState(null);
-  const [detailsStatus, setDetailsStatus] = useState("idle"); // idle | loading | error | success
-  const [detailsError, setDetailsError] = useState("");
-  const [detailsReloadCount, setDetailsReloadCount] = useState(0);
 
-  // ----- actions -----
-  const [busyIds, setBusyIds] = useState([]); // books that have a request in progress
+  // ----- temporary UI state stays local -----
+  const [searchInput, setSearchInput] = useState(search);
   const [form, setForm] = useState(null); // null | { mode: "create" } | { mode: "edit", book }
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState(null); // { type: "success" | "error", text }
+  const debouncedSearch = useDebouncedValue(searchInput, 400);
 
-  // Load the list every time page, search, sort change or Reload is pressed
-  useEffect(() => {
-    let ignore = false;
+  const { books, list, reload } = useBooksList({ search, sort, status, page, limit: PAGE_SIZE });
+  const details = useBookDetails(selectedId);
+  const busyIds = useAppSelector((state) => state.books.busyIds);
 
-    setListStatus("loading");
-    setListError("");
-
-    const query = new URLSearchParams({
-      page,
-      limit: PAGE_SIZE,
-      sort,
-      search: search.trim(),
-    });
-
-    getItemsList("?" + query.toString())
-      .then((result) => {
-        if (ignore) return; // an old request, the user already wants something else
-
-        setBooks(result.data);
-        setTotal(result.total);
-        setTotalPages(result.totalPages);
-        setListStatus("success");
-
-        // e.g. the last book on the last page was deleted
-        if (result.totalPages > 0 && page > result.totalPages) {
-          setPage(result.totalPages);
-        }
-      })
-      .catch((error) => {
-        if (ignore) return;
-        setListError(error.message);
-        setListStatus("error");
-      });
-
-    return () => {
-      ignore = true;
-    };
-  }, [page, search, sort, reloadCount]);
-
-  // Load details of the selected book
-  useEffect(() => {
-    if (selectedId === null) {
-      setDetails(null);
-      setDetailsStatus("idle");
-      return;
-    }
-
-    let ignore = false;
-
-    setDetails(null);
-    setDetailsStatus("loading");
-    setDetailsError("");
-
-    getItem(selectedId)
-      .then((book) => {
-        if (ignore) return; // user switched to another book, don't show old details
-        setDetails(book);
-        setDetailsStatus("success");
-      })
-      .catch((error) => {
-        if (ignore) return;
-        setDetailsError(error.message);
-        setDetailsStatus("error");
-      });
-
-    return () => {
-      ignore = true;
-    };
-  }, [selectedId, detailsReloadCount]);
-
-  // Hide the message after 3 seconds
-  useEffect(() => {
-    if (!message) return;
-
-    const timer = setTimeout(() => setMessage(null), 3000);
-
-    return () => clearTimeout(timer);
-  }, [message]);
-
-  function setSelectedId(next) {
+  function updateParams(changes, options = {}) {
     setSearchParams(
       (current) => {
         const params = new URLSearchParams(current);
-        const currentId = Number(params.get("book")) || null;
-        const id = typeof next === "function" ? next(currentId) : next;
-        if (id === null || id === undefined) params.delete("book");
-        else params.set("book", String(id));
+        Object.entries(changes).forEach(([key, value]) => {
+          const isDefault =
+            value === null ||
+            value === "" ||
+            (key === "page" && value === 1) ||
+            (key === "sort" && value === "name") ||
+            (key === "status" && value === "all");
+          if (isDefault) params.delete(key);
+          else params.set(key, String(value));
+        });
         return params;
       },
-      { replace: true },
+      { replace: options.replace ?? false },
     );
   }
 
-  // on phones the details panel is under the list -> scroll to it
+  // debounced search -> URL (first page)
+  useEffect(() => {
+    if (debouncedSearch.trim() === search.trim()) return;
+    updateParams({ q: debouncedSearch.trim(), page: 1 }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedSearch]);
+
+  // back / forward in history -> update the input
+  useEffect(() => {
+    setSearchInput((current) => (current.trim() === search.trim() ? current : search));
+  }, [search]);
+
+  // e.g. the last book on the last page was deleted
+  useEffect(() => {
+    if (list.status === "succeeded" && list.totalPages > 0 && page > list.totalPages) {
+      updateParams({ page: list.totalPages }, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list.status, list.totalPages, page]);
+
   function handleSelect(id) {
-    setSelectedId(id);
+    updateParams({ book: id }, { replace: true });
+    // on phones the details panel is under the list -> scroll to it
     if (window.matchMedia("(max-width: 760px)").matches) {
       requestAnimationFrame(() => {
         document.getElementById("book-details")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -140,72 +88,52 @@ function LibraryPage() {
     }
   }
 
-  function startBusy(id) {
-    setBusyIds((current) => [...current, id]);
+  // CRUD needs a logged-in user
+  function requireLogin() {
+    if (isAuthenticated) return true;
+    const redirect = encodeURIComponent(window.location.pathname + window.location.search);
+    navigate(`/login?redirect=${redirect}`);
+    return false;
   }
 
-  function stopBusy(id) {
-    setBusyIds((current) => current.filter((busyId) => busyId !== id));
-  }
+  function handleToggleStatus() {
+    if (!requireLogin()) return;
+    const book = details.book;
+    if (!book || busyIds.includes(book.id)) return;
+    const newStatus = book.status === "borrowed" ? "available" : "borrowed";
 
-  function reloadList() {
-    setReloadCount((count) => count + 1);
-  }
-
-  function handleSearchChange(value) {
-    setSearch(value);
-    setPage(1);
-  }
-
-  function handleSortChange(value) {
-    setSort(value);
-    setPage(1);
-  }
-
-  async function handleToggleStatus() {
-    // Remember the book at the moment of the click.
-    // The user can select another book while we wait for the API.
-    const id = details.id;
-    const name = details.name;
-    const newStatus = details.status === "available" ? "borrowed" : "available";
-
-    if (busyIds.includes(id)) return;
-    startBusy(id);
-
-    try {
-      const updated = await updateItem(id, { status: newStatus });
-
-      // update details only if this book is still open
-      setDetails((current) => (current && current.id === id ? updated : current));
-      setBooks((current) =>
-        current.map((book) => (book.id === id ? updated : book)),
-      );
-      setMessage({ type: "success", text: `"${name}" is now ${newStatus}` });
-    } catch (error) {
-      setMessage({ type: "error", text: `"${name}" was not updated: ${error.message}` });
-    } finally {
-      stopBusy(id);
-    }
+    dispatch(
+      updateBook({
+        id: book.id,
+        changes: { status: newStatus },
+        successMessage: `"${book.name}" is now ${newStatus}`,
+        errorMessage: `"${book.name}" was not updated`,
+      }),
+    );
   }
 
   async function handleDelete() {
-    const id = details.id;
-    const name = details.name;
+    if (!requireLogin()) return;
+    const book = details.book;
+    if (!book || busyIds.includes(book.id)) return;
+    if (!window.confirm(`Delete "${book.name}"?`)) return;
 
-    if (busyIds.includes(id)) return;
-    if (!window.confirm(`Delete "${name}"?`)) return;
-
-    startBusy(id);
-
-    try {
-      await deleteItem(id);
-      setSelectedId((current) => (current === id ? null : current));
-      setMessage({ type: "success", text: `"${name}" was deleted` });
-      reloadList();
-    } catch (error) {
-      setMessage({ type: "error", text: `"${name}" was not deleted: ${error.message}` });
-    } finally {
-      stopBusy(id);
+    const result = await dispatch(
+      deleteBook({
+        id: book.id,
+        successMessage: `"${book.name}" was deleted`,
+        errorMessage: `"${book.name}" was not deleted`,
+      }),
+    );
+    if (deleteBook.fulfilled.match(result)) {
+      setSearchParams(
+        (current) => {
+          const params = new URLSearchParams(current);
+          if (Number(params.get("book")) === book.id) params.delete("book");
+          return params;
+        },
+        { replace: true },
+      );
     }
   }
 
@@ -213,35 +141,27 @@ function LibraryPage() {
     setSaving(true);
 
     if (form.mode === "create") {
-      try {
-        const created = await createBook(values);
+      const result = await dispatch(
+        createBook({ book: values, successMessage: `"${values.name}" was added`, errorMessage: "Book was not saved" }),
+      );
+      setSaving(false);
+      if (createBook.fulfilled.match(result)) {
         setForm(null);
-        setSelectedId(created.id);
-        setMessage({ type: "success", text: `"${created.name}" was added` });
-      } catch (error) {
-        setMessage({ type: "error", text: `Book was not saved: ${error.message}` });
-      } finally {
-        setSaving(false);
-        reloadList();
+        updateParams({ book: result.payload.id }, { replace: true });
       }
       return;
     }
 
-    const id = form.book.id;
-    startBusy(id);
-
-    try {
-      const updated = await updateItem(id, values);
-      setForm(null);
-      setDetails((current) => (current && current.id === id ? updated : current));
-      setMessage({ type: "success", text: `"${updated.name}" was updated` });
-      reloadList();
-    } catch (error) {
-      setMessage({ type: "error", text: `Changes were not saved: ${error.message}` });
-    } finally {
-      setSaving(false);
-      stopBusy(id);
-    }
+    const result = await dispatch(
+      updateBook({
+        id: form.book.id,
+        changes: values,
+        successMessage: `"${values.name}" was updated`,
+        errorMessage: "Changes were not saved",
+      }),
+    );
+    setSaving(false);
+    if (updateBook.fulfilled.match(result)) setForm(null);
   }
 
   return (
@@ -251,7 +171,7 @@ function LibraryPage() {
           <h1>My library</h1>
           <p className="subtitle">Your books are stored on this device and work offline.</p>
         </div>
-        <button className="btn btn-primary" onClick={() => setForm({ mode: "create" })}>
+        <button className="btn btn-primary" onClick={() => requireLogin() && setForm({ mode: "create" })}>
           + Add book
         </button>
       </div>
@@ -259,37 +179,39 @@ function LibraryPage() {
       <div className="layout">
         <BookList
           books={books}
-          status={listStatus}
-          error={listError}
-          total={total}
+          status={list.status === "idle" ? "loading" : list.status === "succeeded" ? "success" : list.status === "failed" ? "error" : "loading"}
+          error={list.error}
+          total={list.total}
           page={page}
-          totalPages={totalPages}
-          search={search}
+          totalPages={list.totalPages}
+          search={searchInput}
           sort={sort}
+          statusFilter={status}
           selectedId={selectedId}
           busyIds={busyIds}
-          onSearchChange={handleSearchChange}
-          onSortChange={handleSortChange}
-          onPageChange={setPage}
-          onReload={reloadList}
+          onSearchChange={setSearchInput}
+          onSortChange={(value) => updateParams({ sort: value, page: 1 })}
+          onStatusFilterChange={(value) => updateParams({ status: value, page: 1 })}
+          onPageChange={(value) => updateParams({ page: value })}
+          onReload={reload}
           onSelect={handleSelect}
         />
 
         <BookDetails
-          status={detailsStatus}
-          book={details}
-          error={detailsError}
-          isBusy={details !== null && busyIds.includes(details.id)}
-          onRetry={() => setDetailsReloadCount((count) => count + 1)}
+          status={details.status === "succeeded" ? "success" : details.status === "failed" ? "error" : details.status}
+          book={details.book}
+          error={details.error}
+          isBusy={details.book !== null && busyIds.includes(details.book.id)}
+          canEdit={isAuthenticated}
+          onRetry={details.retry}
           onToggleStatus={handleToggleStatus}
-          onEdit={() => setForm({ mode: "edit", book: details })}
+          onEdit={() => requireLogin() && setForm({ mode: "edit", book: details.book })}
           onDelete={handleDelete}
         />
       </div>
 
       <p className="page-note">
-        Fake API: delay {API_CONFIG.minDelay}–{API_CONFIG.maxDelay} ms, error chance{" "}
-        {API_CONFIG.errorChance * 100}%
+        Fake API: delay {API_CONFIG.minDelay}–{API_CONFIG.maxDelay} ms, error chance {API_CONFIG.errorChance * 100}%
       </p>
 
       {form && (
@@ -301,12 +223,6 @@ function LibraryPage() {
           onSave={handleSave}
           onCancel={() => setForm(null)}
         />
-      )}
-
-      {message && (
-        <div className={`toast toast-${message.type}`} role="status">
-          {message.text}
-        </div>
       )}
     </>
   );

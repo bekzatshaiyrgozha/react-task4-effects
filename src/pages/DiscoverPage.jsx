@@ -1,77 +1,79 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { searchWorks } from "../api/openLibrary";
+import { useWorkSearch } from "../hooks/useDiscover";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
+import { useAuth } from "../auth/AuthContext";
 import BookCover from "../components/BookCover";
 import CachedNotice from "../components/CachedNotice";
+import FavoriteButton from "../components/FavoriteButton";
 import { checkConnection } from "../pwa/pwa";
 
 const SUGGESTIONS = ["Abai", "Tolkien", "Dostoevsky", "JavaScript", "History of Kazakhstan", "Harry Potter"];
 const DEFAULT_QUERY = "Tolkien";
-const PAGE_SIZE = 12;
+const SORTS = ["relevance", "new", "old"];
 
 function DiscoverPage() {
+  const { isAuthenticated } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const query = searchParams.get("q")?.trim() || DEFAULT_QUERY;
   const page = Math.max(1, Number(searchParams.get("page")) || 1);
+  const sort = SORTS.includes(searchParams.get("sort")) ? searchParams.get("sort") : "relevance";
 
+  // temporary UI state: the text in the input
   const [input, setInput] = useState(query);
-  const [status, setStatus] = useState("loading"); // loading | success | error
-  const [result, setResult] = useState(null);
-  const [error, setError] = useState(null);
-  const [reloadCount, setReloadCount] = useState(0);
+  const debouncedInput = useDebouncedValue(input, 600);
+
+  const { search, works, retry } = useWorkSearch(query, page, sort);
+
+  function goTo(changes, { replace = false } = {}) {
+    setSearchParams(
+      (current) => {
+        const params = new URLSearchParams(current);
+        Object.entries(changes).forEach(([key, value]) => {
+          if (value === null || value === "" || (key === "page" && value === 1) || (key === "sort" && value === "relevance")) {
+            params.delete(key);
+          } else {
+            params.set(key, String(value));
+          }
+        });
+        return params;
+      },
+      { replace },
+    );
+    if (!replace) window.scrollTo({ top: 0, behavior: "smooth" });
+  }
 
   // keep the input in sync when the user goes back/forward in history
   useEffect(() => {
-    setInput(query);
+    setInput((current) => (current.trim().toLowerCase() === query.toLowerCase() ? current : query));
   }, [query]);
 
+  // debounced search while typing (at least 3 letters)
   useEffect(() => {
-    let ignore = false;
-
-    setStatus("loading");
-    setError(null);
-
-    searchWorks({ query, page, limit: PAGE_SIZE })
-      .then((response) => {
-        if (ignore) return;
-        setResult(response);
-        setStatus("success");
-      })
-      .catch((err) => {
-        if (ignore) return;
-        setError(err);
-        setStatus("error");
-      });
-
-    return () => {
-      ignore = true;
-    };
-  }, [query, page, reloadCount]);
-
-  function goTo(nextQuery, nextPage = 1) {
-    const params = new URLSearchParams({ q: nextQuery });
-    if (nextPage > 1) params.set("page", String(nextPage));
-    setSearchParams(params);
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
+    const value = debouncedInput.trim();
+    if (value.length >= 3 && value.toLowerCase() !== query.toLowerCase()) {
+      goTo({ q: value, page: 1 }, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedInput]);
 
   function handleSubmit(e) {
     e.preventDefault();
     const value = input.trim();
-    if (value) goTo(value);
+    if (value) goTo({ q: value, page: 1 });
   }
 
   async function handleRetry() {
     await checkConnection();
-    setReloadCount((count) => count + 1);
+    retry();
   }
 
-  const works = result?.data.works ?? [];
-  const totalPages = Math.min(result?.data.totalPages ?? 1, 50);
+  const status = search.status === "idle" ? "loading" : search.status;
+  const totalPages = Math.min(search.totalPages, 50);
+  const showList = works.length > 0 && (status === "succeeded" || status === "loading");
 
   let content;
-
-  if (status === "loading") {
+  if (status === "loading" && works.length === 0) {
     content = (
       <div className="card-grid" aria-busy="true" aria-label="Loading books">
         {Array.from({ length: 6 }, (_, i) => (
@@ -79,38 +81,40 @@ function DiscoverPage() {
         ))}
       </div>
     );
-  } else if (status === "error") {
+  } else if (status === "failed") {
+    const offline = search.error?.offline;
     content = (
-      <div className={`state ${error?.offline ? "" : "state-error"}`}>
-        <p className="state-title">{error?.offline ? "📡 You are offline" : "Could not load books"}</p>
+      <div className={`state ${offline ? "" : "state-error"}`}>
+        <p className="state-title">{offline ? "📡 You are offline" : "Could not load books"}</p>
         <p>
-          {error?.offline
+          {offline
             ? `Results for "${query}" were not saved on this device yet. Try a search you made before, or reconnect.`
-            : error?.message}
+            : search.error?.message}
         </p>
         <button className="btn btn-primary" onClick={handleRetry}>
           Retry connection
         </button>
       </div>
     );
-  } else if (works.length === 0) {
+  } else if (status === "succeeded" && works.length === 0) {
     content = <div className="state">Nothing found for &quot;{query}&quot;. Try another search.</div>;
-  } else {
+  } else if (showList) {
     content = (
-      <ul className="card-grid">
+      <ul className={"card-grid" + (status === "loading" ? " is-refreshing" : "")}>
         {works.map((work) => (
-          <li key={work.id}>
+          <li key={work.id} className="work-item">
             <Link className="work-card" to={`/discover/${work.id}`}>
               <BookCover coverId={work.coverId} title={work.title} />
               <span className="work-card-body">
                 <span className="work-card-title">{work.title}</span>
-                <span className="work-card-meta">{work.authors.join(", ") || "Unknown author"}</span>
+                <span className="work-card-meta">{work.authors?.join(", ") || "Unknown author"}</span>
                 <span className="work-card-meta">
                   {work.year ? `First published ${work.year}` : "Year unknown"}
                   {work.editions ? ` · ${work.editions} editions` : ""}
                 </span>
               </span>
             </Link>
+            {isAuthenticated && <FavoriteButton work={work} compact />}
           </li>
         ))}
       </ul>
@@ -139,6 +143,11 @@ function DiscoverPage() {
             onChange={(e) => setInput(e.target.value)}
             enterKeyHint="search"
           />
+          <select aria-label="Sort results" value={sort} onChange={(e) => goTo({ sort: e.target.value, page: 1 })}>
+            <option value="relevance">Most relevant</option>
+            <option value="new">Newest</option>
+            <option value="old">Oldest</option>
+          </select>
           <button className="btn btn-primary" type="submit" disabled={!input.trim()}>
             Search
           </button>
@@ -149,33 +158,33 @@ function DiscoverPage() {
             <button
               key={suggestion}
               type="button"
-              className={"chip" + (suggestion === query ? " chip-active" : "")}
-              onClick={() => goTo(suggestion)}
+              className={"chip" + (suggestion.toLowerCase() === query.toLowerCase() ? " chip-active" : "")}
+              onClick={() => goTo({ q: suggestion, page: 1 })}
             >
               {suggestion}
             </button>
           ))}
         </div>
 
-        {status === "success" && result.fromCache && <CachedNotice cachedAt={result.cachedAt} />}
+        {status === "succeeded" && search.fromCache && <CachedNotice cachedAt={search.cachedAt} />}
 
-        {status === "success" && (
+        {status === "succeeded" && (
           <p className="results-count">
-            {result.data.total.toLocaleString()} results for <strong>&quot;{query}&quot;</strong>
+            {search.total.toLocaleString()} results for <strong>&quot;{query}&quot;</strong>
           </p>
         )}
 
         {content}
 
-        {status === "success" && totalPages > 1 && (
+        {status === "succeeded" && totalPages > 1 && (
           <div className="pagination">
-            <button className="btn" disabled={page <= 1} onClick={() => goTo(query, page - 1)}>
+            <button className="btn" disabled={page <= 1} onClick={() => goTo({ page: page - 1 })}>
               ← Prev
             </button>
             <span>
               Page {page} of {totalPages}
             </span>
-            <button className="btn" disabled={page >= totalPages} onClick={() => goTo(query, page + 1)}>
+            <button className="btn" disabled={page >= totalPages} onClick={() => goTo({ page: page + 1 })}>
               Next →
             </button>
           </div>
